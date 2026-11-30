@@ -45,7 +45,9 @@ function cloudsys_article_upload(array $file): ?string
 {
     $error = $file['error'] ?? UPLOAD_ERR_NO_FILE;
     if ($error === UPLOAD_ERR_NO_FILE) return null;
-    if ($error !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) throw new DomainException('Image upload failed. Choose the image again.');
+    if (in_array($error, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) throw new DomainException('The image is too large. Choose an image smaller than 4 MB.');
+    if (in_array($error, [UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE], true)) throw new DomainException('Hosting could not store the upload. Check the PHP temporary upload directory and available disk space.');
+    if ($error !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) throw new DomainException('Image upload was interrupted. Choose the image again.');
     if (filesize($file['tmp_name']) > 4 * 1024 * 1024) throw new DomainException('Cover images must be 4 MB or smaller.');
     if (!extension_loaded('gd') || !class_exists('finfo')) throw new DomainException('Image uploads need the PHP GD and Fileinfo extensions enabled on hosting.');
     $type = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
@@ -70,6 +72,7 @@ function cloudsys_article_upload(array $file): ?string
     }
     $directory = cloudsys_article_media_directory();
     if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) throw new RuntimeException('Cannot create private image directory.');
+    if (!is_writable($directory)) throw new DomainException('The article image folder is not writable by PHP. Check ownership and permissions on cloudsys-article-media beside public_html.');
     $name = bin2hex(random_bytes(24)) . '.jpg';
     $path = $directory . DIRECTORY_SEPARATOR . $name;
     $sourceWidth = imagesx($image); $sourceHeight = imagesy($image);
@@ -101,6 +104,7 @@ function cloudsys_add_article_media(int $articleId, array $file, string $altText
     $admin = cloudsys_require_admin();
     if (!cloudsys_verify_csrf($csrf)) throw new DomainException('Your session form expired. Refresh before uploading.');
     $altText = cloudsys_editor_field(['alt' => $altText], 'alt', 255, true);
+    if (preg_match('/[\]\r\n]/', $altText)) throw new DomainException('Use an image description without closing brackets or line breaks.');
     if (!cloudsys_editor_article($articleId)) throw new DomainException('Save the article before adding images.');
     $name = cloudsys_article_upload($file);
     if ($name === null) throw new DomainException('Choose an image to upload.');

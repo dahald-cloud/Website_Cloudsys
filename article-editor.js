@@ -168,6 +168,10 @@ document.querySelectorAll('.editor-toolbar button').forEach((button) => {
   });
 });
 editor?.addEventListener('submit', (event) => {
+  if (insertImageButton?.disabled) {
+    event.preventDefault();
+    return;
+  }
   if (event.submitter?.hasAttribute('data-publish') && !window.confirm('Publish this article so everyone can read it?')) { event.preventDefault(); return; }
   dirty = false;
 });
@@ -192,5 +196,102 @@ document.querySelectorAll('.editor-copy-code').forEach((button) => {
       window.setTimeout(() => { button.textContent = 'Copy code'; }, 1600);
     } catch { button.textContent = 'Select the code above'; }
   });
+});
+const imagePicker = document.querySelector('#inline-image-picker');
+const insertImageButton = document.querySelector('#insert-article-image');
+const imageUploadStatus = document.querySelector('#image-upload-status');
+let imagePosition = 0;
+
+const insertArticleImage = (code, position = bodyField.selectionStart) => {
+  bodyField.setRangeText('\n\n' + code + '\n\n', position, position, 'end');
+  bodyField.focus();
+  dirty = true;
+  updatePreview();
+};
+
+insertImageButton?.addEventListener('click', () => {
+  if (!Number(editor.elements.id.value)) {
+    imageUploadStatus.textContent = 'Save this article as a draft first. Then use Insert image to upload directly into the content.';
+    return;
+  }
+  imagePosition = bodyField.selectionStart;
+  imagePicker.click();
+});
+
+const uploadContentImage = async (file) => {
+  if (!file) return;
+  if (insertImageButton.disabled) return;
+  if (!Number(editor.elements.id.value)) {
+    imageUploadStatus.textContent = 'Save this article as a draft first, then drop images into the article text.';
+    return;
+  }
+  if (!['image/jpeg', 'image/png'].includes(file.type) || file.size > 4 * 1024 * 1024) {
+    imageUploadStatus.textContent = 'Choose a JPEG or PNG image smaller than 4 MB.';
+    return;
+  }
+  const description = window.prompt('Describe this image for readers using a screen reader.');
+  if (!description?.trim()) {
+    imageUploadStatus.textContent = 'Add an image description to upload the image.';
+    imagePicker.value = '';
+    return;
+  }
+  if (description.length > 255 || /[\]\r\n]/.test(description)) {
+    imageUploadStatus.textContent = 'Use a description under 256 characters without line breaks or closing brackets.';
+    imagePicker.value = '';
+    return;
+  }
+  const data = new FormData();
+  data.set('id', editor.elements.id.value);
+  data.set('csrf', editor.elements.csrf.value);
+  data.set('alt', description.trim());
+  data.set('image', file);
+  insertImageButton.disabled = true;
+  bodyField.readOnly = true;
+  imageUploadStatus.textContent = 'Uploading image…';
+  try {
+    const response = await fetch('/admin/upload-article-image.php', {method: 'POST', body: data});
+    const result = await response.json().catch(() => { throw new Error('Hosting rejected the upload. Check the file size and sign-in session.'); });
+    if (!response.ok) throw new Error(result.error || 'Image upload failed.');
+    insertArticleImage('![' + description.trim() + '](' + result.url + ')', imagePosition);
+    imageUploadStatus.textContent = 'Image stored and inserted. Save the article to keep its position in the content.';
+  } catch (error) {
+    imageUploadStatus.textContent = error.message;
+  } finally {
+    insertImageButton.disabled = false;
+    bodyField.readOnly = false;
+    imagePicker.value = '';
+  }
+};
+
+imagePicker?.addEventListener('change', () => uploadContentImage(imagePicker.files?.[0]));
+
+bodyField?.addEventListener('dragover', (event) => {
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = insertImageButton.disabled ? 'none' : 'copy';
+  bodyField.style.outline = '3px solid var(--cyan-dark)';
+});
+bodyField?.addEventListener('dragleave', () => { bodyField.style.outline = ''; });
+bodyField?.addEventListener('drop', async (event) => {
+  if (!event.dataTransfer.files.length) return;
+  event.preventDefault();
+  bodyField.style.outline = '';
+  imagePosition = bodyField.selectionStart;
+  for (const file of event.dataTransfer.files) {
+    await uploadContentImage(file);
+    imagePosition = bodyField.selectionStart;
+  }
+});
+
+bodyField?.addEventListener('paste', (event) => {
+  const image = [...(event.clipboardData?.files || [])].find((file) => file.type.startsWith('image/'));
+  if (!image) return;
+  event.preventDefault();
+  imagePosition = bodyField.selectionStart;
+  uploadContentImage(image);
+});
+
+document.querySelectorAll('.editor-insert-code').forEach((button) => {
+  button.addEventListener('click', () => insertArticleImage(button.dataset.code || ''));
 });
 updatePreview();
