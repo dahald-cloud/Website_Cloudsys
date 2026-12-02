@@ -156,6 +156,7 @@ document.querySelectorAll('.editor-toolbar button').forEach((button) => {
     if (!bodyField) return;
     const start = bodyField.selectionStart, end = bodyField.selectionEnd;
     const selection = bodyField.value.slice(start, end) || 'Your text';
+    if (button.id === 'insert-article-image') return;
     let text;
     if (button.hasAttribute('data-paragraph')) {
       const paragraph = selection.split('\n').map((line) => line.replace(/^(?:#{1,6}|[-*]|\d+\.)\s+/, '').trim()).filter(Boolean).join(' ');
@@ -293,5 +294,35 @@ bodyField?.addEventListener('paste', (event) => {
 
 document.querySelectorAll('.editor-insert-code').forEach((button) => {
   button.addEventListener('click', () => insertArticleImage(button.dataset.code || ''));
+});
+document.querySelectorAll('[data-remove-media]').forEach((button) => {
+  button.addEventListener('click', async () => {
+    if (insertImageButton.disabled || !window.confirm('Remove this image from the library and article content? If the article is published, the image will also be removed from the live page.')) return;
+    const data = new FormData();
+    data.set('action', 'remove');
+    data.set('id', editor.elements.id.value);
+    data.set('media_id', button.dataset.removeMedia);
+    data.set('revision', editor.elements.revision.value);
+    data.set('csrf', editor.elements.csrf.value);
+    button.disabled = true;
+    insertImageButton.disabled = true;
+    imageUploadStatus.textContent = 'Removing image…';
+    try {
+      const response = await fetch('/admin/upload-article-image.php', {method: 'POST', body: data});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'The image could not be removed.');
+      const pattern = new RegExp('!\\[[^\\]\\r\\n]{1,255}\\]\\(/article-inline-media\\.php\\?id=' + button.dataset.removeMedia + '\\)', 'g');
+      bodyField.value = bodyField.value.replace(pattern, '');
+      editor.elements.revision.value = result.revision;
+      button.closest('article').remove();
+      updatePreview();
+      imageUploadStatus.textContent = 'Image removed from the library and article content.';
+    } catch (error) {
+      imageUploadStatus.textContent = error.message;
+      button.disabled = false;
+    } finally {
+      insertImageButton.disabled = false;
+    }
+  });
 });
 updatePreview();

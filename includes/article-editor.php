@@ -118,6 +118,37 @@ function cloudsys_add_article_media(int $articleId, array $file, string $altText
     }
 }
 
+function cloudsys_remove_article_media(int $articleId, int $mediaId, string $revision, string $csrf): string
+{
+    cloudsys_require_admin();
+    if (!cloudsys_verify_csrf($csrf)) throw new DomainException('Your session expired. Refresh before removing images.');
+    $db = cloudsys_db();
+    $db->beginTransaction();
+    try {
+        $article = cloudsys_editor_article($articleId, true);
+        if (!$article || !hash_equals(cloudsys_article_revision($article), $revision)) throw new DomainException('The article changed. Save or reload before removing this image.');
+        $query = $db->prepare('SELECT file_path FROM article_media WHERE id=? AND article_id=? FOR UPDATE');
+        $query->execute([$mediaId, $articleId]);
+        $name = $query->fetchColumn();
+        if (!$name) throw new DomainException('This image has already been removed. Reload the editor.');
+        $body = preg_replace('~!\[[^\]\r\n]{1,255}\]\(/article-inline-media\.php\?id=' . $mediaId . '\)~', '', $article['body_text']);
+        $update = $db->prepare('UPDATE articles SET body_text=?, updated_at=UTC_TIMESTAMP() WHERE id=?');
+        $update->execute([$body, $articleId]);
+        $delete = $db->prepare('DELETE FROM article_media WHERE id=? AND article_id=?');
+        $delete->execute([$mediaId, $articleId]);
+        $updated = cloudsys_editor_article($articleId);
+        $db->commit();
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $error;
+    }
+    if (preg_match('/\A[a-f0-9]{48}\.jpg\z/D', $name)) {
+        $path = cloudsys_article_media_directory() . DIRECTORY_SEPARATOR . $name;
+        if (is_file($path) && !unlink($path)) error_log('Article image cleanup failed: ' . $name);
+    }
+    return cloudsys_article_revision($updated);
+}
+
 function cloudsys_save_article(array $input, array $file): int
 {
     $admin = cloudsys_require_admin();

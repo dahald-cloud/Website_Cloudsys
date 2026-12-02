@@ -18,6 +18,13 @@ try {
     if (!$_POST && !$_FILES) throw new DomainException('The upload exceeds the hosting request limit. Choose an image smaller than 4 MB.');
     $id = filter_var($_POST['id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     if (!$id) throw new DomainException('Save your article as a draft first, then insert images.');
+    if (($_POST['action'] ?? '') === 'remove') {
+        $mediaId = filter_var($_POST['media_id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$mediaId) throw new DomainException('Choose an article image to remove.');
+        $revision = cloudsys_remove_article_media((int) $id, (int) $mediaId, (string) ($_POST['revision'] ?? ''), (string) ($_POST['csrf'] ?? ''));
+        echo json_encode(['revision' => $revision], JSON_THROW_ON_ERROR);
+        exit;
+    }
     $mediaId = cloudsys_add_article_media((int) $id, $_FILES['image'] ?? [], (string) ($_POST['alt'] ?? ''), (string) ($_POST['csrf'] ?? ''));
     echo json_encode(['id' => $mediaId, 'url' => '/article-inline-media.php?id=' . $mediaId], JSON_THROW_ON_ERROR);
 } catch (Throwable $error) {
